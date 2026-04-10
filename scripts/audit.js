@@ -14,7 +14,8 @@
 const { capture } = require('./capture');
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+const { resolveAndValidateUrl } = require('./url_safety');
 
 async function runLighthouse(url, outputDir, runs = 3) {
   const scores = [];
@@ -22,10 +23,17 @@ async function runLighthouse(url, outputDir, runs = 3) {
   for (let i = 0; i < runs; i++) {
     const outFile = path.join(outputDir, `lighthouse-run-${i + 1}.json`);
     try {
-      execSync(
-        `npx lighthouse "${url}" --output=json --output-path="${outFile}" ` +
-        `--only-categories=performance,accessibility ` +
-        `--chrome-flags="--headless --no-sandbox" --quiet`,
+      execFileSync(
+        'npx',
+        [
+          'lighthouse',
+          url,
+          '--output=json',
+          `--output-path=${outFile}`,
+          '--only-categories=performance,accessibility',
+          '--chrome-flags=--headless --no-sandbox',
+          '--quiet',
+        ],
         { timeout: 60000, stdio: 'pipe' }
       );
       const report = JSON.parse(fs.readFileSync(outFile, 'utf8'));
@@ -190,23 +198,28 @@ async function audit(url, options = {}) {
   const outputDir = options.outputDir || '.audit';
   fs.mkdirSync(outputDir, { recursive: true });
 
-  console.log(`🔍 Starting audit: ${url}`);
+  const safeUrl = await resolveAndValidateUrl(url);
+  if (safeUrl !== url) {
+    console.log(`↪️  Resolved URL: ${safeUrl}`);
+  }
+
+  console.log(`🔍 Starting audit: ${safeUrl}`);
   console.log('');
 
   // Step 1: Capture
   console.log('📸 Step 1/4 — Capturing screenshots + DOM...');
-  const captureResults = await capture(url, outputDir);
+  const captureResults = await capture(safeUrl, outputDir);
   if (captureResults.error) {
     console.warn(`⚠️  ${captureResults.error}`);
   }
 
   // Step 2: Lighthouse
   console.log('⚡ Step 2/4 — Running Lighthouse...');
-  const lighthouse = await runLighthouse(url, outputDir);
+  const lighthouse = await runLighthouse(safeUrl, outputDir);
 
   // Step 3: Accessibility
   console.log('♿ Step 3/4 — Running accessibility scan...');
-  const axe = await runAxe(url);
+  const axe = await runAxe(safeUrl);
 
   // Step 4: Score
   console.log('📊 Step 4/4 — Computing score...');
@@ -214,7 +227,8 @@ async function audit(url, options = {}) {
 
   // Write full results
   const fullResults = {
-    url,
+    inputUrl: url,
+    url: safeUrl,
     vertical: options.vertical || 'auto',
     score,
     capture: captureResults,
@@ -230,7 +244,7 @@ async function audit(url, options = {}) {
 
   // Print summary
   console.log('');
-  console.log(`🔍 Design Audit Complete — ${url}`);
+  console.log(`🔍 Design Audit Complete — ${safeUrl}`);
   console.log('');
   console.log(`Design Score: ${score.total}/100`);
   console.log('');

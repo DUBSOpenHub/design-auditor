@@ -10,6 +10,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { resolveAndValidateUrl } = require('./url_safety');
 
 const VIEWPORTS = [
   { width: 1440, height: 900, label: 'desktop' },
@@ -18,11 +19,13 @@ const VIEWPORTS = [
 ];
 
 async function capture(url, outputDir = '.audit') {
+  const safeUrl = await resolveAndValidateUrl(url);
+
   const screenshotDir = path.join(outputDir, 'screenshots');
   fs.mkdirSync(screenshotDir, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
-  const results = { url, viewports: [], dom: null, error: null };
+  const results = { url: safeUrl, inputUrl: url, viewports: [], dom: null, error: null };
 
   try {
     for (const vp of VIEWPORTS) {
@@ -33,14 +36,14 @@ async function capture(url, outputDir = '.audit') {
       const page = await context.newPage();
 
       try {
-        await page.goto(url, { waitUntil: 'networkidle', timeout: 15000 });
+        await page.goto(safeUrl, { waitUntil: 'networkidle', timeout: 15000 });
       } catch (e) {
         // Fallback to domcontentloaded if networkidle times out
         try {
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 10000 });
+          await page.goto(safeUrl, { waitUntil: 'domcontentloaded', timeout: 10000 });
           await page.waitForTimeout(3000);
         } catch (e2) {
-          results.error = `Failed to load ${url}: ${e2.message}`;
+          results.error = `Failed to load ${safeUrl}: ${e2.message}`;
           await context.close();
           continue;
         }
